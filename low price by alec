@@ -1,0 +1,75 @@
+/**
+ * WooCommerce + Flycart Discount Rules:
+ * Variable products on shop/archives — show ONLY the lowest price,
+ * and if Flycart applies a Product Adjustment discount, show "was/now" (strikeout + new).
+ *
+ * Add via WPCode (PHP snippet) or functions.php (child theme).
+ *
+ * Uses Flycart dev filter:
+ * advanced_woo_discount_rules_get_product_discount_price
+ * :contentReference[oaicite:0]{index=0}
+ */
+
+add_filter( 'woocommerce_get_price_html', function( $price_html, $product ) {
+
+	if ( ! $product instanceof WC_Product ) return $price_html;
+
+	// Only target variable products
+	if ( ! $product->is_type( 'variable' ) ) return $price_html;
+
+	// Optional: only change the loop/archive, keep single product page default
+	if ( is_product() ) return $price_html;
+
+	$variation_ids = $product->get_children();
+	if ( empty( $variation_ids ) ) return $price_html;
+
+	$min_regular    = null;
+	$min_discounted = null;
+
+	foreach ( $variation_ids as $vid ) {
+		$variation = wc_get_product( $vid );
+		if ( ! $variation || ! $variation->exists() ) continue;
+
+		// Skip non-purchasable / out of stock variations (optional)
+		if ( ! $variation->is_purchasable() ) continue;
+		if ( $variation->managing_stock() && ! $variation->is_in_stock() ) continue;
+
+		// Base (regular) price for comparison
+		$regular = $variation->get_regular_price();
+		if ( $regular === '' ) {
+			$regular = $variation->get_price(); // fallback
+		}
+		$regular = (float) $regular;
+
+		if ( $regular <= 0 ) continue;
+
+		// Ask Flycart what the discounted price is for qty=1
+		$discounted = apply_filters(
+			'advanced_woo_discount_rules_get_product_discount_price',
+			$regular,
+			$variation,
+			1,
+			$regular
+		);
+
+		$discounted = (float) $discounted;
+
+		// Track minimums
+		if ( $min_discounted === null || $discounted < $min_discounted ) {
+			$min_discounted = $discounted;
+			$min_regular    = $regular;
+		}
+	}
+
+	// If we couldn't compute anything, bail
+	if ( $min_discounted === null || $min_regular === null ) return $price_html;
+
+	// If discounted is actually lower, show strikeout + new (normal Woo format)
+	if ( $min_discounted > 0 && $min_discounted < $min_regular ) {
+		return wc_format_sale_price( wc_price( $min_regular ), wc_price( $min_discounted ) );
+	}
+
+	// Otherwise show only the lowest price (no range)
+	return wc_price( $min_discounted );
+
+}, 20, 2 );
