@@ -1,0 +1,57 @@
+
+add_filter('woocommerce_variable_price_html', 'custom_variable_price_html_fallback', 10, 2);
+function custom_variable_price_html_fallback($price_html, $product) {
+    if ( ! $product || ! $product->is_type('variable') ) {
+        return $price_html;
+    }
+
+    $attributes = $product->get_attributes();
+    $has_weight_attr = isset($attributes['pa_weight']) && $attributes['pa_weight']->get_variation();
+
+    // If product has pa_weight, calculate lowest price per kg
+    if ( $has_weight_attr ) {
+        $variation_ids = $product->get_children();
+        if ( empty($variation_ids) ) return $price_html;
+
+        $lowest_per_kg = null;
+
+        foreach ( $variation_ids as $vid ) {
+            $var = wc_get_product( $vid );
+            if ( ! $var ) continue;
+
+            $price_value = floatval( $var->get_price() );
+            if ( $price_value <= 0 ) continue;
+
+            $weight_val = $var->get_attribute('pa_weight'); // e.g. "2kg"
+            $weight_kg = 0;
+            if ( $weight_val ) {
+                if ( preg_match('/(\d+(?:[.,]\d+)?)\s*kg/i', $weight_val, $m) ) {
+                    $weight_kg = floatval( str_replace(',', '.', $m[1]) );
+                } elseif ( is_numeric($weight_val) ) {
+                    $weight_kg = floatval($weight_val);
+                }
+            }
+
+            if ( $weight_kg > 0 ) {
+                $price_per_kg = $price_value / $weight_kg;
+                if ( $lowest_per_kg === null || $price_per_kg < $lowest_per_kg ) {
+                    $lowest_per_kg = $price_per_kg;
+                }
+            }
+        }
+
+        if ( $lowest_per_kg !== null ) {
+            $price_html = 'ab ' . wc_price( $lowest_per_kg ) . ' pro kg';
+        }
+
+    } else {
+        // For other variable products, just show normal starting price cleanly
+        $prices = $product->get_variation_prices( true );
+        if ( ! empty($prices['price']) ) {
+            $min_price = min($prices['price']);
+            $price_html = 'ab ' . wc_price($min_price);
+        }
+    }
+
+    return $price_html;
+}
